@@ -105,7 +105,8 @@ tap_text "新資料夾"; sleep 2; tap_text "華語"; sleep 1; tap_text "建立";
 shot 12-many-folders
 note "13 長按多選：在「我的清單」選歌加到「跑步」"
 tap_text "我的清單"; sleep 2
-adb shell input swipe 160 560 160 200 300; sleep 2; shot 13a-scrolled
+adb shell input swipe 160 440 160 120 500; sleep 1
+adb shell input swipe 160 440 160 120 500; sleep 2; shot 13a-scrolled
 tap_text "test" first long; sleep 2
 tap_text "全選"; sleep 1; shot 13b-selected
 tap_text "加到…"; sleep 2; shot 13c-picker
