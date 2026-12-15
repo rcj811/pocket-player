@@ -53,6 +53,9 @@ class PlayerState {
     var message by mutableStateOf<String?>(null)
     var cacheTick by mutableIntStateOf(0)
 
+    /** 清單內容改變時通知（用來同步到「正在播放的資料夾」） */
+    var onQueueChanged: ((List<MediaItem>) -> Unit)? = null
+
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) = refresh()
     }
@@ -74,7 +77,10 @@ class PlayerState {
         buffering = c.playbackState == Player.STATE_BUFFERING && c.playWhenReady
         meta = c.mediaMetadata
         index = c.currentMediaItemIndex
-        queue = List(c.mediaItemCount) { c.getMediaItemAt(it) }
+        val newQueue = List(c.mediaItemCount) { c.getMediaItemAt(it) }
+        val changed = newQueue.map { it.mediaId } != queue.map { it.mediaId }
+        queue = newQueue
+        if (changed) onQueueChanged?.invoke(newQueue)
         durationMs = c.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0L
         shuffle = c.shuffleModeEnabled
         repeat = c.repeatMode
@@ -158,6 +164,21 @@ class MainActivity : ComponentActivity() {
         if (tree != null) scanFolder(tree)
     }
 
+    // ---------------- 播放資料夾 ----------------
+    sealed interface FolderDialog {
+        data object New : FolderDialog
+        data class Rename(val folder: Folder) : FolderDialog
+        data class Delete(val folder: Folder) : FolderDialog
+    }
+
+    var folders by mutableStateOf<List<Folder>>(emptyList())
+    /** 「清單」頁正在看的資料夾（新加的歌也會加到這裡） */
+    var openFolderId by mutableStateOf(FolderStore.DEFAULT_ID)
+    /** 播放器目前播放的是哪個資料夾 */
+    var playingFolderId by mutableStateOf<String?>(null)
+    var folderDialog by mutableStateOf<FolderDialog?>(null)
+    private var syncReady = false
+
     /** 一鍵清除確認框 */
     var confirmClear by mutableStateOf(false)
     /** 播放通知被關閉（狀態列不會有圖示） */
@@ -175,6 +196,13 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         pendingIntent = intent
+        folders = FolderStore.load(this)
+        uiPrefs().let { p ->
+            openFolderId = p.getString("openFolder", null)?.takeIf { id -> folders.any { it.id == id } } ?: folders.first().id
+            playingFolderId = if (p.contains("playingFolder")) p.getString("playingFolder", null)?.takeIf { id -> folders.any { it.id == id } }
+            else FolderStore.DEFAULT_ID // 舊版升級：原本的清單歸到「我的清單」
+        }
+        player.onQueueChanged = { q -> syncPlayingFolder(q) }
         showWelcome = !allPermissionsReady()
         showStatusTip = !getSharedPreferences("ui", MODE_PRIVATE).getBoolean("statusTipDone", false)
         App.crashFile(this).takeIf { it.exists() }?.let { f ->
@@ -252,6 +280,7 @@ class MainActivity : ComponentActivity() {
                 return@addListener
             }
             player.attach(c)
+            reconcileOnConnect(c)
             if (pendingItems.isNotEmpty()) {
                 val items = ArrayList(pendingItems)
                 pendingItems.clear()
@@ -263,6 +292,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         stopPreview()
+        syncReady = false
         player.detach()
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null
@@ -287,7 +317,7 @@ class MainActivity : ComponentActivity() {
             is Links.Target.YtPlaylist -> loadAndAdd("讀取播放清單…") { YouTube.loadPlaylist(t.id) }
             is Links.Target.Direct -> {
                 val name = Uri.parse(t.url).lastPathSegment ?: t.url
-                appendItems(listOf(Media.item("url:${t.url}", Uri.parse(t.url), name, "網路串流", null)))
+                addToOpenFolder(listOf(Media.item("url:${t.url}", Uri.parse(t.url), name, "網路串流", null)))
             }
             Links.Target.None -> player.message = "找不到可用的網址"
         }
@@ -375,7 +405,7 @@ class MainActivity : ComponentActivity() {
     fun addAllTracks() {
         val list = search.tracks
         if (list.isEmpty()) return
-        appendItems(list.map { Media.youtube(it.id, it.title, it.subtitle) })
+        addToOpenFolder(list.map { Media.youtube(it.id, it.title, it.subtitle) })
     }
 
     fun addResult(r: YouTube.Result, playNow: Boolean = false) {
@@ -384,7 +414,7 @@ class MainActivity : ComponentActivity() {
         } else {
             val item = Media.youtube(r.id, r.title, r.subtitle)
             if (playNow) playNext(item) else {
-                appendItems(listOf(item))
+                addToOpenFolder(listOf(item))
             }
         }
     }
@@ -399,7 +429,7 @@ class MainActivity : ComponentActivity() {
                 if (items.isEmpty()) {
                     player.message = "沒有可加入的歌曲"
                 } else {
-                    appendItems(items, forcePlay = playNow)
+                    addToOpenFolder(items, forcePlay = playNow)
                 }
             } catch (e: Exception) {
                 player.message = "無法讀取：${e.message ?: e.javaClass.simpleName}"
@@ -454,7 +484,7 @@ class MainActivity : ComponentActivity() {
                 null,
             )
         }
-        appendItems(items)
+        addToOpenFolder(items)
     }
 
     private fun scanFolder(tree: Uri) {
@@ -480,7 +510,7 @@ class MainActivity : ComponentActivity() {
         val offer = folderOffer ?: return
         folderOffer = null
         val files = if (onlyAudio) offer.files.filter { !it.isVideo } else offer.files
-        appendItems(files.map { f ->
+        addToOpenFolder(files.map { f ->
             Media.item(
                 "local:${f.uri}", f.uri,
                 f.name.substringBeforeLast('.').ifBlank { f.name },
@@ -597,6 +627,162 @@ class MainActivity : ComponentActivity() {
             startActivity(intent)
         } catch (_: Exception) {
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+        }
+    }
+
+    private fun uiPrefs() = getSharedPreferences("ui", MODE_PRIVATE)
+
+    private fun saveFolderPrefs() {
+        uiPrefs().edit()
+            .putString("openFolder", openFolderId)
+            .putString("playingFolder", playingFolderId)
+            .apply()
+    }
+
+    fun folder(id: String?): Folder? = folders.firstOrNull { it.id == id }
+    val openFolder: Folder get() = folder(openFolderId) ?: folders.first()
+
+    private fun updateFolder(id: String, change: (Folder) -> Folder) {
+        folders = folders.map { if (it.id == id) change(it) else it }
+        FolderStore.save(this, folders)
+    }
+
+    /** 連上播放器時，讓播放器內容與資料夾一致（資料夾為準）。 */
+    private fun reconcileOnConnect(c: MediaController) {
+        val pf = folder(playingFolderId)
+        val q = player.queue
+        if (pf != null) {
+            val same = pf.items.map { it.mediaId } == q.map { it.mediaId }
+            when {
+                same -> Unit
+                pf.items.isEmpty() && q.isNotEmpty() -> updateFolder(pf.id) { it.copy(items = q) } // 舊版升級
+                else -> {
+                    c.setMediaItems(pf.items, 0, 0)
+                    player.refresh()
+                }
+            }
+        }
+        syncReady = true
+    }
+
+    /** 正在播放的資料夾：清單一有變動就存起來。 */
+    private fun syncPlayingFolder(q: List<MediaItem>) {
+        if (!syncReady) return
+        val id = playingFolderId ?: return
+        if (folder(id)?.items?.map { it.mediaId } == q.map { it.mediaId }) return
+        updateFolder(id) { it.copy(items = q) }
+    }
+
+    /** 這個資料夾目前的歌（正在播放的就用播放器的即時清單）。 */
+    fun folderItems(id: String): List<MediaItem> =
+        if (id == playingFolderId && player.controller != null) player.queue else folder(id)?.items ?: emptyList()
+
+    fun openFolder(id: String) {
+        openFolderId = id
+        saveFolderPrefs()
+    }
+
+    /** 播放整個資料夾（可指定從第幾首開始、是否隨機）。 */
+    fun playFolder(id: String, start: Int = 0, shuffle: Boolean? = null) {
+        stopPreview()
+        val c = player.controller ?: return
+        val items = folderItems(id)
+        if (items.isEmpty()) {
+            player.message = "這個資料夾還沒有歌曲"
+            return
+        }
+        if (id != playingFolderId) {
+            syncReady = false
+            c.setMediaItems(items, start.coerceIn(0, items.size - 1), 0)
+            playingFolderId = id
+            saveFolderPrefs()
+            player.refresh()
+            syncReady = true
+        } else {
+            c.seekTo(start.coerceIn(0, items.size - 1), 0)
+        }
+        if (shuffle != null) c.shuffleModeEnabled = shuffle
+        c.prepare()
+        c.play()
+        player.message = "正在播放「${folder(id)?.name}」"
+    }
+
+    /** 新加的歌放進「清單」頁正在看的資料夾。 */
+    private fun addToOpenFolder(items: List<MediaItem>, forcePlay: Boolean = false) {
+        val target = openFolderId
+        if (target == playingFolderId) {
+            appendItems(items, forcePlay)
+            return
+        }
+        val start = folder(target)?.items?.size ?: 0
+        updateFolder(target) { it.copy(items = it.items + items) }
+        val name = folder(target)?.name ?: ""
+        val c = player.controller
+        if (c != null && (forcePlay || !c.isPlaying)) {
+            playFolder(target, start)
+        }
+        player.message = if (items.size == 1) "已加入「$name」：${items[0].mediaMetadata.title}" else "已加入「$name」${items.size} 首"
+    }
+
+    fun removeFromOpenFolder(i: Int) {
+        if (openFolderId == playingFolderId) remove(i)
+        else updateFolder(openFolderId) { f -> f.copy(items = f.items.filterIndexed { j, _ -> j != i }) }
+    }
+
+    fun clearOpenFolder() {
+        if (openFolderId == playingFolderId) clearQueue()
+        else {
+            updateFolder(openFolderId) { it.copy(items = emptyList()) }
+            player.message = "已清空「${openFolder.name}」"
+        }
+    }
+
+    fun createFolder(name: String) {
+        val f = Folder(FolderStore.newId(), name.trim().ifBlank { "新資料夾" }, emptyList())
+        folders = folders + f
+        FolderStore.save(this, folders)
+        openFolder(f.id)
+        player.message = "已建立「${f.name}」，加入的歌會放進這個資料夾"
+    }
+
+    fun renameFolder(id: String, name: String) {
+        if (name.isBlank()) return
+        updateFolder(id) { it.copy(name = name.trim()) }
+    }
+
+    fun deleteFolder(id: String) {
+        if (id == playingFolderId) {
+            syncReady = false
+            player.controller?.stop()
+            player.controller?.clearMediaItems()
+            playingFolderId = null
+            syncReady = true
+        }
+        val name = folder(id)?.name
+        folders = folders.filter { it.id != id }.ifEmpty { listOf(Folder(FolderStore.DEFAULT_ID, "我的清單", emptyList())) }
+        FolderStore.save(this, folders)
+        if (openFolderId == id) openFolderId = folders.first().id
+        saveFolderPrefs()
+        player.message = "已刪除「$name」"
+    }
+
+    fun offlineCount(id: String): Int = folderItems(id).count { isOffline(it) }
+
+    /** 把整個資料夾下載到手機，跑步沒訊號也能聽。 */
+    fun downloadFolder(id: String) {
+        val f = folder(id) ?: return
+        val ids = folderItems(id).mapNotNull { Media.ytIdOf(it) }
+        if (ids.isEmpty()) {
+            player.message = "「${f.name}」沒有需要下載的 YouTube 歌曲"
+            return
+        }
+        player.message = "開始離線下載「${f.name}」${ids.size} 首（背景進行）"
+        MediaCache.precache(this, ids) { done, total ->
+            runOnUiThread {
+                player.cacheTick++
+                if (total == 0) player.message = "「${f.name}」全部都已可離線播放 ✓"
+                else if (done == total) player.message = "「${f.name}」離線下載完成 ✓（$total 首）"
+            }
         }
     }
 

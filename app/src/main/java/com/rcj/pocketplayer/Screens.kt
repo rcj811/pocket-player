@@ -37,6 +37,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
@@ -191,14 +193,68 @@ fun AppRoot(a: MainActivity) {
 
 @Composable
 private fun Dialogs(a: MainActivity) {
+    a.folderDialog?.let { d ->
+        when (d) {
+            MainActivity.FolderDialog.New, is MainActivity.FolderDialog.Rename -> {
+                val initial = (d as? MainActivity.FolderDialog.Rename)?.folder?.name ?: ""
+                var name by remember(d) { mutableStateOf(initial) }
+                AlertDialog(
+                    onDismissRequest = { a.folderDialog = null },
+                    icon = { Icon(painterResource(R.drawable.ic_folder), null, tint = Pink) },
+                    title = { Text(if (d is MainActivity.FolderDialog.Rename) "重新命名資料夾" else "新增資料夾") },
+                    text = {
+                        Column {
+                            if (d !is MainActivity.FolderDialog.Rename) {
+                                Text("例如：跑步、熱身、華語、睡前", color = Muted, fontSize = 13.sp)
+                                Spacer(Modifier.height(8.dp))
+                            }
+                            OutlinedTextField(
+                                value = name, onValueChange = { name = it.take(20) }, singleLine = true,
+                                placeholder = { Text("資料夾名稱") },
+                                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Pink),
+                            )
+                            if (d !is MainActivity.FolderDialog.Rename) {
+                                Spacer(Modifier.height(4.dp))
+                                ChipRowSimple(listOf("跑步", "熱身", "超慢跑", "華語", "放鬆")) { name = it }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                if (d is MainActivity.FolderDialog.Rename) a.renameFolder(d.folder.id, name) else a.createFolder(name)
+                                a.folderDialog = null
+                            },
+                            enabled = name.isNotBlank(),
+                            colors = ButtonDefaults.buttonColors(containerColor = Pink),
+                        ) { Text(if (d is MainActivity.FolderDialog.Rename) "儲存" else "建立", fontWeight = FontWeight.Bold) }
+                    },
+                    dismissButton = { TextButton(onClick = { a.folderDialog = null }) { Text("取消", color = Muted) } },
+                )
+            }
+            is MainActivity.FolderDialog.Delete -> AlertDialog(
+                onDismissRequest = { a.folderDialog = null },
+                title = { Text("刪除「${d.folder.name}」？") },
+                text = { Text("資料夾和裡面 ${a.folderItems(d.folder.id).size} 首的清單會刪除（手機裡的音樂檔不會被刪）。") },
+                confirmButton = {
+                    Button(
+                        onClick = { a.deleteFolder(d.folder.id); a.folderDialog = null },
+                        colors = ButtonDefaults.buttonColors(containerColor = Pink),
+                    ) { Text("刪除", fontWeight = FontWeight.Bold) }
+                },
+                dismissButton = { TextButton(onClick = { a.folderDialog = null }) { Text("取消", color = Muted) } },
+            )
+        }
+        return
+    }
     if (a.confirmClear) {
         AlertDialog(
             onDismissRequest = { a.confirmClear = false },
-            title = { Text("清除播放清單？") },
-            text = { Text("將移除清單中全部 ${a.player.queue.size} 首，並停止播放。（離線下載的快取會保留）") },
+            title = { Text("清除「${a.openFolder.name}」的歌曲？") },
+            text = { Text("將移除這個資料夾全部 ${a.folderItems(a.openFolderId).size} 首。資料夾本身會保留，離線下載的快取也會保留。") },
             confirmButton = {
                 Button(
-                    onClick = { a.confirmClear = false; a.clearQueue() },
+                    onClick = { a.confirmClear = false; a.clearOpenFolder() },
                     colors = ButtonDefaults.buttonColors(containerColor = Pink),
                 ) { Text("全部清除", fontWeight = FontWeight.Bold) }
             },
@@ -334,7 +390,11 @@ fun QueueScreen(a: MainActivity, pad: PaddingValues) {
         ),
     ) {
         item {
-            Text("清單", fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(bottom = 12.dp))
+            Column {
+                Text("清單", fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(bottom = 8.dp))
+                FolderChips(a)
+                FolderCard(a)
+            }
         }
         if (!a.notifOff && a.showStatusTip && s.queue.isNotEmpty()) item {
             Surface(color = Card, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
@@ -374,48 +434,154 @@ fun QueueScreen(a: MainActivity, pad: PaddingValues) {
             }
         }
         item { AddBar(a) }
-        item {
-            Row(Modifier.padding(top = 24.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(painterResource(R.drawable.ic_queue), null, tint = Pink, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("播放清單", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                Spacer(Modifier.width(8.dp))
-                Text("${s.queue.size} 首", color = Muted, fontSize = 13.sp)
-                Spacer(Modifier.weight(1f))
-                if (s.queue.isNotEmpty()) {
-                    TextButton(onClick = { a.confirmClear = true }) {
-                        Icon(Icons.Default.Close, null, tint = Pink, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("一鍵清除", color = Pink, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-        }
-        if (s.queue.isEmpty()) {
+        val fid = a.openFolderId
+        val isPlayingFolder = fid == a.playingFolderId
+        val items = a.folderItems(fid)
+        if (items.isEmpty()) {
             item {
                 Text(
-                    "還沒有歌曲\n貼上 YouTube 網址、到「搜尋」找歌，或選手機裡的音樂資料夾",
+                    "「${a.openFolder.name}」還沒有歌曲\n貼上 YouTube 網址、到「搜尋」按 ＋，或選手機裡的音樂資料夾",
                     color = Muted, textAlign = TextAlign.Center, fontSize = 14.sp,
                     modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp),
                 )
             }
-        }
-        itemsIndexed(s.queue, key = { i, m -> "$i-${m.mediaId}" }) { i, m ->
-            val offline = remember(m.mediaId, s.cacheTick, s.index) { a.isOffline(m) }
+        } else item { Spacer(Modifier.height(16.dp)) }
+        itemsIndexed(items, key = { i, m -> "$fid-$i-${m.mediaId}" }) { i, m ->
+            val offline = remember(m.mediaId, s.cacheTick) { a.isOffline(m) }
             TrackRow(
                 title = m.mediaMetadata.title?.toString() ?: "未命名",
                 subtitle = m.mediaMetadata.artist?.toString() ?: "",
                 thumb = m.mediaMetadata.artworkUri,
-                current = i == s.index,
-                playing = i == s.index && s.isPlaying,
+                current = isPlayingFolder && i == s.index,
+                playing = isPlayingFolder && i == s.index && s.isPlaying,
                 offline = offline,
-                onClick = { a.playAt(i) },
+                onClick = { if (isPlayingFolder) a.playAt(i) else a.playFolder(fid, i) },
                 trailing = {
-                    IconButton(onClick = { a.remove(i) }) {
+                    IconButton(onClick = { a.removeFromOpenFolder(i) }) {
                         Icon(Icons.Default.Close, "移除", tint = Muted, modifier = Modifier.size(18.dp))
                     }
                 },
             )
+        }
+    }
+}
+
+/** 資料夾切換列：點一下切換，最後一顆新增資料夾。 */
+@Composable
+private fun FolderChips(a: MainActivity) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        a.folders.forEach { f ->
+            val playing = f.id == a.playingFolderId
+            FilterChip(
+                selected = f.id == a.openFolderId,
+                onClick = { a.openFolder(f.id) },
+                label = { Text(f.name, maxLines = 1) },
+                leadingIcon = {
+                    if (playing) Icon(painterResource(R.drawable.ic_equalizer), "播放中", modifier = Modifier.size(16.dp))
+                },
+                shape = RoundedCornerShape(50),
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = Card, labelColor = Color.White,
+                    selectedContainerColor = Pink, selectedLabelColor = Color(0xFF2A0716),
+                    selectedLeadingIconColor = Color(0xFF2A0716),
+                ),
+                border = null,
+            )
+        }
+        FilterChip(
+            selected = false,
+            onClick = { a.folderDialog = MainActivity.FolderDialog.New },
+            label = { Text("新資料夾") },
+            leadingIcon = { Icon(Icons.Default.Add, null, tint = Pink, modifier = Modifier.size(16.dp)) },
+            shape = RoundedCornerShape(50),
+            colors = FilterChipDefaults.filterChipColors(containerColor = Color.Transparent, labelColor = Pink),
+            border = FilterChipDefaults.filterChipBorder(enabled = true, selected = false, borderColor = Pink),
+        )
+    }
+}
+
+/** 目前資料夾的資訊與動作：播放、隨機、離線下載、改名、清除、刪除。 */
+@Composable
+private fun FolderCard(a: MainActivity) {
+    val f = a.openFolder
+    val items = a.folderItems(f.id)
+    val offline = remember(f.id, items.size, a.player.cacheTick) { a.offlineCount(f.id) }
+    var menu by remember { mutableStateOf(false) }
+    Surface(color = Card, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(painterResource(R.drawable.ic_folder), null, tint = Pink, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(f.name, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        buildString {
+                            append("${items.size} 首")
+                            if (items.isNotEmpty()) append("・已可離線 $offline 首")
+                            if (f.id == a.playingFolderId) append("・播放中")
+                        },
+                        color = Muted, fontSize = 12.sp,
+                    )
+                }
+                Box {
+                    IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "資料夾選單") }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("重新命名") },
+                            leadingIcon = { Icon(Icons.Default.Edit, null) },
+                            onClick = { menu = false; a.folderDialog = MainActivity.FolderDialog.Rename(f) },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("一鍵清除歌曲") },
+                            leadingIcon = { Icon(Icons.Default.Close, null) },
+                            enabled = items.isNotEmpty(),
+                            onClick = { menu = false; a.confirmClear = true },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("刪除這個資料夾") },
+                            leadingIcon = { Icon(Icons.Default.Delete, null) },
+                            onClick = { menu = false; a.folderDialog = MainActivity.FolderDialog.Delete(f) },
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { a.playFolder(f.id, 0, shuffle = false) },
+                    enabled = items.isNotEmpty(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Pink),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(painterResource(R.drawable.ic_play), null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("播放", fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = { a.playFolder(f.id, (items.indices).randomOrNull() ?: 0, shuffle = true) },
+                    enabled = items.isNotEmpty(),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(painterResource(R.drawable.ic_shuffle), null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("隨機")
+                }
+                OutlinedButton(
+                    onClick = { a.downloadFolder(f.id) },
+                    enabled = items.isNotEmpty(),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(painterResource(R.drawable.ic_download), null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("離線")
+                }
+            }
         }
     }
 }
@@ -829,6 +995,7 @@ fun SearchScreen(a: MainActivity, pad: PaddingValues) {
                 ),
                 modifier = Modifier.fillMaxWidth(),
             )
+            TargetFolderRow(a)
         } }
         item { Column {
             ChipRow("類型") {
@@ -961,6 +1128,44 @@ private fun ListDetail(a: MainActivity, pad: PaddingValues) {
             }
         }
         itemsIndexed(st.tracks, key = { i, r -> "${r.id}-$i" }) { _, r -> ResultRow(a, r, null) }
+    }
+}
+
+@Composable
+private fun ChipRowSimple(options: List<String>, onPick: (String) -> Unit) {
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        options.forEach { o ->
+            FilterChip(selected = false, onClick = { onPick(o) }, label = { Text(o, fontSize = 12.sp) }, shape = RoundedCornerShape(50))
+        }
+    }
+}
+
+/** 搜尋頁：選擇按 ＋ 時要加到哪個資料夾。 */
+@Composable
+private fun TargetFolderRow(a: MainActivity) {
+    var open by remember { mutableStateOf(false) }
+    Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("按 ＋ 加入到", color = Muted, fontSize = 13.sp)
+        Spacer(Modifier.width(6.dp))
+        Box {
+            Surface(color = Card, shape = RoundedCornerShape(50), modifier = Modifier.clickable { open = true }) {
+                Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(painterResource(R.drawable.ic_folder), null, tint = Pink, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(a.openFolder.name, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Text("  ▾", color = Muted, fontSize = 12.sp)
+                }
+            }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                a.folders.forEach { f ->
+                    DropdownMenuItem(text = { Text(f.name) }, onClick = { open = false; a.openFolder(f.id) })
+                }
+                DropdownMenuItem(
+                    text = { Text("＋ 新資料夾", color = Pink) },
+                    onClick = { open = false; a.folderDialog = MainActivity.FolderDialog.New },
+                )
+            }
+        }
     }
 }
 
