@@ -9,6 +9,31 @@ playing() { echo "播放狀態: $(adb shell dumpsys media_session | grep -A40 'p
 alive() { echo "pid=$(adb shell pidof $PKG)" | tee -a $OUT/steps.txt; }
 shot() { adb exec-out screencap -p > $OUT/$1.png; }
 
+
+# 依畫面上的文字找到元件並點擊（$2 = first/last 決定多個相同文字時點哪一個）
+tap_text() {
+  adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
+  adb exec-out cat /sdcard/ui.xml > /tmp/ui.xml
+  XY=$(python3 - "$1" "${2:-first}" <<'PY'
+import re,sys
+t,which=sys.argv[1],sys.argv[2]
+xml=open('/tmp/ui.xml',encoding='utf-8',errors='ignore').read()
+hits=[]
+for m in re.finditer(r'<node [^>]*>',xml):
+    n=m.group(0)
+    tx=re.search(r' text="([^"]*)"',n); cd=re.search(r' content-desc="([^"]*)"',n)
+    if (tx and tx.group(1)==t) or (cd and cd.group(1)==t):
+        b=re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"',n)
+        if b:
+            x1,y1,x2,y2=map(int,b.groups()); hits.append(((x1+x2)//2,(y1+y2)//2))
+if hits:
+    x,y = hits[0] if which=='first' else hits[-1]
+    print(x,y)
+PY
+)
+  if [ -n "$XY" ]; then note "點擊「$1」@ $XY"; adb shell input tap $XY; else note "找不到「$1」"; fi
+}
+
 ffmpeg -loglevel error -y -f lavfi -i testsrc=size=1280x720:rate=30 -f lavfi -i sine=frequency=440 -t 40 \
   -c:v libx264 -b:v 6M -pix_fmt yuv420p -c:a aac -shortest /tmp/test.mp4
 ffmpeg -loglevel error -y -f lavfi -i sine=frequency=660 -t 15 -c:a libmp3lame /tmp/test.mp3
@@ -48,11 +73,29 @@ sleep 10; playing; alive
 
 note "5 重新開啟"
 adb shell am start -W -n $PKG/.MainActivity; sleep 6; shot 5-reopen; playing; alive
-adb shell input tap 540 2280; sleep 3; shot 5b-tab-list
 
 note "6 強制關閉後重新開啟（還原清單）"
 adb shell am force-stop $PKG; sleep 2
 adb shell am start -W -n $PKG/.MainActivity; sleep 8; shot 6-restart; alive
+
+
+note "7 資料夾：切到「清單」分頁"
+tap_text "清單" last; sleep 3; shot 7-list
+note "8 新增資料夾「跑步」"
+tap_text "新資料夾"; sleep 2
+tap_text "跑步"; sleep 1
+tap_text "建立"; sleep 2; shot 8-folder-created
+note "9 把 MP3 加到「跑步」資料夾（目前仍在播放「我的清單」）"
+adb shell am start -W -a android.intent.action.VIEW -t audio/mpeg --grant-read-uri-permission \
+  -d content://media/external/audio/media/$AID -n $PKG/.MainActivity
+sleep 4; tap_text "清單" last; sleep 2; shot 9-added-to-folder
+note "10 播放「跑步」資料夾"
+tap_text "播放" first; sleep 6; shot 10-play-folder; playing; alive
+note "11 強制關閉後重開，資料夾是否保留"
+adb shell am force-stop $PKG; sleep 2
+adb shell am start -W -n $PKG/.MainActivity; sleep 6
+tap_text "清單" last; sleep 3; shot 11-folders-after-restart; alive
+adb shell run-as $PKG cat files/folders.json > $OUT/folders.json 2>/dev/null || true
 
 adb logcat -d > $OUT/logcat.txt
 { grep -nE "FATAL EXCEPTION|AndroidRuntime|ExoPlayerImplInternal|MediaSessionService|$PKG" $OUT/logcat.txt | grep -vE "^.*D/" | head -300; } > $OUT/important.txt
