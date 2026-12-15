@@ -39,6 +39,7 @@ ffmpeg -loglevel error -y -f lavfi -i testsrc=size=1280x720:rate=30 -f lavfi -i 
 ffmpeg -loglevel error -y -f lavfi -i sine=frequency=660 -t 15 -c:a libmp3lame /tmp/test.mp3
 
 adb install -r pocket-player.apk
+adb shell settings put system font_scale 1.3   # 模擬使用者的大字體
 adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS || true
 adb shell dumpsys deviceidle whitelist +$PKG || true
 adb push /tmp/test.mp4 /sdcard/Movies/test.mp4
@@ -95,6 +96,10 @@ note "11 強制關閉後重開，資料夾是否保留"
 adb shell am force-stop $PKG; sleep 2
 adb shell am start -W -n $PKG/.MainActivity; sleep 6
 tap_text "清單" last; sleep 3; shot 11-folders-after-restart; alive
+note "12 再建兩個資料夾，看會不會擠出畫面"
+tap_text "新資料夾"; sleep 2; tap_text "超慢跑"; sleep 1; tap_text "建立"; sleep 2
+tap_text "新資料夾"; sleep 2; tap_text "華語"; sleep 1; tap_text "建立"; sleep 2
+shot 12-many-folders
 adb shell run-as $PKG cat files/folders.json > $OUT/folders.json 2>/dev/null || true
 
 adb logcat -d > $OUT/logcat.txt

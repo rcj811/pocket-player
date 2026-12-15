@@ -7,6 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -466,12 +468,14 @@ fun QueueScreen(a: MainActivity, pad: PaddingValues) {
     }
 }
 
-/** 資料夾切換列：點一下切換，最後一顆新增資料夾。 */
+/** 資料夾切換列：點一下切換，最後一顆新增資料夾。放不下時自動換行，全部都看得到。 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FolderChips(a: MainActivity) {
-    Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 10.dp),
+    FlowRow(
+        Modifier.fillMaxWidth().padding(bottom = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         a.folders.forEach { f ->
             val playing = f.id == a.playingFolderId
@@ -545,17 +549,10 @@ private fun FolderCard(a: MainActivity) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(painterResource(R.drawable.ic_folder), null, tint = Pink, modifier = Modifier.size(22.dp))
                 Spacer(Modifier.width(8.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(f.name, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        buildString {
-                            append("${items.size} 首")
-                            if (items.isNotEmpty()) append("・已可離線 $offline 首")
-                            if (f.id == a.playingFolderId) append("・播放中")
-                        },
-                        color = Muted, fontSize = 12.sp,
-                    )
-                }
+                Text(
+                    f.name, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                )
                 Box {
                     IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "資料夾選單") }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -578,6 +575,14 @@ private fun FolderCard(a: MainActivity) {
                     }
                 }
             }
+            Text(
+                buildString {
+                    append("${items.size} 首")
+                    if (items.isNotEmpty()) append("・已可離線 $offline 首")
+                    if (f.id == a.playingFolderId) append("・播放中")
+                },
+                color = Muted, fontSize = 12.sp, modifier = Modifier.padding(start = 30.dp),
+            )
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FolderAction("播放", R.drawable.ic_play, primary = true, enabled = items.isNotEmpty(), modifier = Modifier.weight(1f)) {
