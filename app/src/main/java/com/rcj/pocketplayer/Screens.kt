@@ -503,6 +503,36 @@ private fun FolderChips(a: MainActivity) {
     }
 }
 
+/** 資料夾按鈕：圖示在上、文字在下，字再大也不會被擠成直排。 */
+@Composable
+private fun FolderAction(
+    label: String, icon: Int, primary: Boolean = false, enabled: Boolean = true,
+    modifier: Modifier = Modifier, onClick: () -> Unit,
+) {
+    val bg = when {
+        !enabled -> Color(0x14FFFFFF)
+        primary -> Pink
+        else -> Color(0x1FFFFFFF)
+    }
+    val fg = when {
+        !enabled -> Color(0x66FFFFFF)
+        primary -> Color(0xFF2A0716)
+        else -> Color.White
+    }
+    Column(
+        modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(bg)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(painterResource(icon), null, tint = fg, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.height(2.dp))
+        Text(label, color = fg, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+    }
+}
+
 /** 目前資料夾的資訊與動作：播放、隨機、離線下載、改名、清除、刪除。 */
 @Composable
 private fun FolderCard(a: MainActivity) {
@@ -550,36 +580,14 @@ private fun FolderCard(a: MainActivity) {
             }
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = { a.playFolder(f.id, 0, shuffle = false) },
-                    enabled = items.isNotEmpty(),
-                    colors = ButtonDefaults.buttonColors(containerColor = Pink),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Icon(painterResource(R.drawable.ic_play), null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("播放", fontWeight = FontWeight.Bold)
+                FolderAction("播放", R.drawable.ic_play, primary = true, enabled = items.isNotEmpty(), modifier = Modifier.weight(1f)) {
+                    a.playFolder(f.id, 0, shuffle = false)
                 }
-                OutlinedButton(
-                    onClick = { a.playFolder(f.id, (items.indices).randomOrNull() ?: 0, shuffle = true) },
-                    enabled = items.isNotEmpty(),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Icon(painterResource(R.drawable.ic_shuffle), null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("隨機")
+                FolderAction("隨機", R.drawable.ic_shuffle, enabled = items.isNotEmpty(), modifier = Modifier.weight(1f)) {
+                    a.playFolder(f.id, (items.indices).randomOrNull() ?: 0, shuffle = true)
                 }
-                OutlinedButton(
-                    onClick = { a.downloadFolder(f.id) },
-                    enabled = items.isNotEmpty(),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Icon(painterResource(R.drawable.ic_download), null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("離線")
+                FolderAction("離線", R.drawable.ic_download, enabled = items.isNotEmpty(), modifier = Modifier.weight(1f)) {
+                    a.downloadFolder(f.id)
                 }
             }
         }
