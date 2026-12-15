@@ -4,6 +4,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -46,6 +47,8 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.DropdownMenu
@@ -195,6 +198,46 @@ fun AppRoot(a: MainActivity) {
 
 @Composable
 private fun Dialogs(a: MainActivity) {
+    a.pickTarget?.let { move ->
+        var newName by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { a.pickTarget = null },
+            icon = { Icon(painterResource(R.drawable.ic_folder), null, tint = Pink) },
+            title = { Text("${if (move) "移動" else "加入"} ${a.selection.size} 首到…") },
+            text = {
+                Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
+                    a.folders.filter { it.id != a.openFolderId }.forEach { f ->
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                .clickable { a.sendSelectedTo(f.id, move) }
+                                .padding(vertical = 12.dp, horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(painterResource(R.drawable.ic_folder), null, tint = Pink, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Text(f.name, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                            Text("${a.folderItems(f.id).size} 首", color = Muted, fontSize = 12.sp)
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text("或建立新資料夾", color = Muted, fontSize = 12.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = newName, onValueChange = { newName = it.take(20) }, singleLine = true,
+                            placeholder = { Text("新資料夾名稱") }, modifier = Modifier.weight(1f),
+                            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Pink),
+                        )
+                        TextButton(enabled = newName.isNotBlank(), onClick = { a.createFolderAndSend(newName, move) }) {
+                            Text("建立", color = Pink, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { a.pickTarget = null }) { Text("取消", color = Muted) } },
+        )
+        return
+    }
     a.folderDialog?.let { d ->
         when (d) {
             MainActivity.FolderDialog.New, is MainActivity.FolderDialog.Rename -> {
@@ -384,20 +427,20 @@ fun PlayerScreen(a: MainActivity, pad: PaddingValues) {
 @Composable
 fun QueueScreen(a: MainActivity, pad: PaddingValues) {
     val s = a.player
+    val selecting = a.selection.isNotEmpty()
+    BackHandler(enabled = selecting) { a.clearSelection() }
+    Column(Modifier.fillMaxSize().padding(top = pad.calculateTopPadding() + 8.dp)) {
+    // ---- 固定在上方：標題＋資料夾列（＋多選工具列） ----
+    Column(Modifier.padding(horizontal = 20.dp)) {
+        Text("清單", fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(bottom = 8.dp))
+        FolderChips(a)
+        if (selecting) SelectionBar(a)
+    }
     LazyColumn(
-        Modifier.fillMaxSize().imePadding(),
-        contentPadding = PaddingValues(
-            start = 20.dp, end = 20.dp,
-            top = pad.calculateTopPadding() + 8.dp, bottom = pad.calculateBottomPadding() + 24.dp,
-        ),
+        Modifier.weight(1f).imePadding(),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = pad.calculateBottomPadding() + 24.dp),
     ) {
-        item {
-            Column {
-                Text("清單", fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(bottom = 8.dp))
-                FolderChips(a)
-                FolderCard(a)
-            }
-        }
+        if (!selecting) item { FolderCard(a) }
         if (!a.notifOff && a.showStatusTip && s.queue.isNotEmpty()) item {
             Surface(color = Card, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
                 Column(Modifier.padding(14.dp)) {
@@ -435,7 +478,10 @@ fun QueueScreen(a: MainActivity, pad: PaddingValues) {
                 }
             }
         }
-        item { AddBar(a) }
+        if (!selecting) item { AddBar(a) }
+        if (!selecting && a.folderItems(a.openFolderId).size > 1) item {
+            Text("提示：長按歌曲可以多選，一次加入或移動到其他資料夾", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 14.dp))
+        }
         val fid = a.openFolderId
         val isPlayingFolder = fid == a.playingFolderId
         val items = a.folderItems(fid)
@@ -450,20 +496,58 @@ fun QueueScreen(a: MainActivity, pad: PaddingValues) {
         } else item { Spacer(Modifier.height(16.dp)) }
         itemsIndexed(items, key = { i, m -> "$fid-$i-${m.mediaId}" }) { i, m ->
             val offline = remember(m.mediaId, s.cacheTick) { a.isOffline(m) }
+            val checked = i in a.selection
             TrackRow(
                 title = m.mediaMetadata.title?.toString() ?: "未命名",
                 subtitle = m.mediaMetadata.artist?.toString() ?: "",
                 thumb = m.mediaMetadata.artworkUri,
-                current = isPlayingFolder && i == s.index,
-                playing = isPlayingFolder && i == s.index && s.isPlaying,
+                current = checked || (!selecting && isPlayingFolder && i == s.index),
+                playing = !selecting && isPlayingFolder && i == s.index && s.isPlaying,
                 offline = offline,
-                onClick = { if (isPlayingFolder) a.playAt(i) else a.playFolder(fid, i) },
+                onClick = {
+                    when {
+                        selecting -> a.toggleSelect(i)
+                        isPlayingFolder -> a.playAt(i)
+                        else -> a.playFolder(fid, i)
+                    }
+                },
+                onLongClick = { a.toggleSelect(i) },
                 trailing = {
-                    IconButton(onClick = { a.removeFromOpenFolder(i) }) {
-                        Icon(Icons.Default.Close, "移除", tint = Muted, modifier = Modifier.size(18.dp))
+                    if (selecting) {
+                        Checkbox(
+                            checked = checked, onCheckedChange = { a.toggleSelect(i) },
+                            colors = CheckboxDefaults.colors(checkedColor = Pink, uncheckedColor = Muted, checkmarkColor = Color(0xFF2A0716)),
+                        )
+                    } else {
+                        IconButton(onClick = { a.removeFromOpenFolder(i) }) {
+                            Icon(Icons.Default.Close, "移除", tint = Muted, modifier = Modifier.size(18.dp))
+                        }
                     }
                 },
             )
+        }
+    }
+    }
+}
+
+/** 多選工具列：全選、加到資料夾、移到資料夾、移除、取消。 */
+@Composable
+private fun SelectionBar(a: MainActivity) {
+    val total = a.folderItems(a.openFolderId).size
+    Surface(color = Color(0x33FF7EA6), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = a::clearSelection) { Icon(Icons.Default.Close, "取消多選") }
+                Text("已選 ${a.selection.size} 首", fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                TextButton(onClick = a::selectAll) {
+                    Text(if (a.selection.size == total) "全不選" else "全選", color = Pink, fontWeight = FontWeight.Bold)
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FolderAction("加到…", R.drawable.ic_playlist_add, primary = true, modifier = Modifier.weight(1f)) { a.pickTarget = false }
+                FolderAction("移到…", R.drawable.ic_folder, modifier = Modifier.weight(1f)) { a.pickTarget = true }
+                FolderAction("移除", R.drawable.ic_delete, modifier = Modifier.weight(1f)) { a.deleteSelected() }
+            }
         }
     }
 }
@@ -878,6 +962,7 @@ private fun AddBar(a: MainActivity) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TrackRow(
     title: String,
@@ -887,6 +972,7 @@ fun TrackRow(
     playing: Boolean,
     offline: Boolean,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
     trailing: @Composable () -> Unit,
 ) {
     Row(
@@ -895,7 +981,7 @@ fun TrackRow(
             .padding(vertical = 3.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(if (current) Color(0x26FF7EA6) else Color.Transparent)
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

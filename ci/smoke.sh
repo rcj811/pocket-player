@@ -31,7 +31,10 @@ if hits:
     print(x,y)
 PY
 )
-  if [ -n "$XY" ]; then note "點擊「$1」@ $XY"; adb shell input tap $XY; else note "找不到「$1」"; fi
+  if [ -n "$XY" ]; then
+    if [ "${3:-}" = "long" ]; then note "長按「$1」@ $XY"; adb shell input swipe $XY $XY 900
+    else note "點擊「$1」@ $XY"; adb shell input tap $XY; fi
+  else note "找不到「$1」"; fi
 }
 
 ffmpeg -loglevel error -y -f lavfi -i testsrc=size=1280x720:rate=30 -f lavfi -i sine=frequency=440 -t 40 \
@@ -100,6 +103,14 @@ note "12 再建兩個資料夾，看會不會擠出畫面"
 tap_text "新資料夾"; sleep 2; tap_text "超慢跑"; sleep 1; tap_text "建立"; sleep 2
 tap_text "新資料夾"; sleep 2; tap_text "華語"; sleep 1; tap_text "建立"; sleep 2
 shot 12-many-folders
+note "13 長按多選：在「我的清單」選歌加到「跑步」"
+tap_text "我的清單"; sleep 2
+adb shell input swipe 160 560 160 200 300; sleep 2; shot 13a-scrolled
+tap_text "test" first long; sleep 2
+tap_text "全選"; sleep 1; shot 13b-selected
+tap_text "加到…"; sleep 2; shot 13c-picker
+tap_text "跑步" last; sleep 2
+tap_text "跑步" first; sleep 2; shot 13d-target-folder; alive
 adb shell run-as $PKG cat files/folders.json > $OUT/folders.json 2>/dev/null || true
 
 adb logcat -d > $OUT/logcat.txt

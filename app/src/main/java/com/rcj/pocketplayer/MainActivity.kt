@@ -179,6 +179,10 @@ class MainActivity : ComponentActivity() {
     var folderDialog by mutableStateOf<FolderDialog?>(null)
     private var syncReady = false
 
+    /** 長按多選：選中的歌（索引）；pickTarget = 選目的資料夾（true 移動 / false 複製） */
+    var selection by mutableStateOf<Set<Int>>(emptySet())
+    var pickTarget by mutableStateOf<Boolean?>(null)
+
     /** 一鍵清除確認框 */
     var confirmClear by mutableStateOf(false)
     /** 播放通知被關閉（狀態列不會有圖示） */
@@ -678,6 +682,7 @@ class MainActivity : ComponentActivity() {
         if (id == playingFolderId && player.controller != null) player.queue else folder(id)?.items ?: emptyList()
 
     fun openFolder(id: String) {
+        selection = emptySet()
         openFolderId = id
         saveFolderPrefs()
     }
@@ -722,6 +727,60 @@ class MainActivity : ComponentActivity() {
             playFolder(target, start)
         }
         player.message = if (items.size == 1) "已加入「$name」：${items[0].mediaMetadata.title}" else "已加入「$name」${items.size} 首"
+    }
+
+    // ---------------- 多選 ----------------
+
+    fun toggleSelect(i: Int) {
+        selection = if (i in selection) selection - i else selection + i
+    }
+
+    fun selectAll() {
+        val n = folderItems(openFolderId).size
+        selection = if (selection.size == n) emptySet() else (0 until n).toSet()
+    }
+
+    fun clearSelection() {
+        selection = emptySet()
+        pickTarget = null
+    }
+
+    /** 把選中的歌複製（或移動）到其他資料夾，不會打斷正在播的歌。 */
+    fun sendSelectedTo(targetId: String, move: Boolean) {
+        val src = openFolderId
+        val all = folderItems(src)
+        val picked = selection.sorted().mapNotNull { all.getOrNull(it) }
+        if (picked.isEmpty() || targetId == src) return clearSelection()
+        val c = player.controller
+        if (targetId == playingFolderId && c != null) c.addMediaItems(picked)
+        else updateFolder(targetId) { it.copy(items = it.items + picked) }
+        if (move) removeIndices(src, selection)
+        val name = folder(targetId)?.name ?: ""
+        player.message = "已${if (move) "移動" else "加入"} ${picked.size} 首到「$name」"
+        clearSelection()
+    }
+
+    fun deleteSelected() {
+        val n = selection.size
+        removeIndices(openFolderId, selection)
+        player.message = "已從「${openFolder.name}」移除 $n 首"
+        clearSelection()
+    }
+
+    private fun removeIndices(folderId: String, idx: Set<Int>) {
+        val c = player.controller
+        if (folderId == playingFolderId && c != null) {
+            idx.sortedDescending().forEach { if (it < c.mediaItemCount) c.removeMediaItem(it) }
+        } else {
+            updateFolder(folderId) { f -> f.copy(items = f.items.filterIndexed { j, _ -> j !in idx }) }
+        }
+    }
+
+    fun createFolderAndSend(name: String, move: Boolean) {
+        val f = Folder(FolderStore.newId(), name.trim().ifBlank { "新資料夾" }, emptyList())
+        folders = folders + f
+        FolderStore.save(this, folders)
+        sendSelectedTo(f.id, move)
     }
 
     fun removeFromOpenFolder(i: Int) {
