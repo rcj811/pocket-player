@@ -4,6 +4,14 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.media3.common.MediaItem
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -436,8 +444,13 @@ fun QueueScreen(a: MainActivity, pad: PaddingValues) {
         FolderChips(a)
         if (selecting) SelectionBar(a)
     }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val drag = remember { DragState() }
+    LaunchedEffect(a.openFolderId) { drag.reset() }
     LazyColumn(
         Modifier.weight(1f).imePadding(),
+        state = listState,
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = pad.calculateBottomPadding() + 24.dp),
     ) {
         if (!selecting) item { FolderCard(a) }
@@ -494,15 +507,31 @@ fun QueueScreen(a: MainActivity, pad: PaddingValues) {
                 )
             }
         } else item { Spacer(Modifier.height(16.dp)) }
-        itemsIndexed(items, key = { i, m -> "$fid-$i-${m.mediaId}" }) { i, m ->
+        // 拖曳排序中顯示暫時的順序，放開才真正存檔
+        val rows: List<Pair<Int, MediaItem>> = drag.rows ?: items.mapIndexed { i, m -> i to m }
+        itemsIndexed(rows, key = { _, r -> "row-$fid-${r.first}" }) { i, r ->
+            val m = r.second
+            val dragging = drag.draggingId == r.first
             val offline = remember(m.mediaId, s.cacheTick) { a.isOffline(m) }
             val checked = i in a.selection
+            Box(
+                Modifier
+                    .zIndex(if (dragging) 1f else 0f)
+                    .graphicsLayer {
+                        if (dragging) {
+                            translationY = drag.offset
+                            scaleX = 1.03f; scaleY = 1.03f
+                            shadowElevation = 16f
+                        }
+                    }
+                    .background(if (dragging) Color(0xFF2A2245) else Color.Transparent, RoundedCornerShape(16.dp)),
+            ) {
             TrackRow(
                 title = m.mediaMetadata.title?.toString() ?: "未命名",
                 subtitle = m.mediaMetadata.artist?.toString() ?: "",
                 thumb = m.mediaMetadata.artworkUri,
-                current = checked || (!selecting && isPlayingFolder && i == s.index),
-                playing = !selecting && isPlayingFolder && i == s.index && s.isPlaying,
+                current = dragging || checked || (drag.rows == null && !selecting && isPlayingFolder && i == s.index),
+                playing = drag.rows == null && !selecting && isPlayingFolder && i == s.index && s.isPlaying,
                 offline = offline,
                 onClick = {
                     when {
@@ -522,11 +551,100 @@ fun QueueScreen(a: MainActivity, pad: PaddingValues) {
                         IconButton(onClick = { a.removeFromOpenFolder(i) }) {
                             Icon(Icons.Default.Close, "移除", tint = Muted, modifier = Modifier.size(18.dp))
                         }
+                        // 拖曳把手：按住上下拖動排序
+                        Box(
+                            Modifier
+                                .size(44.dp)
+                                .pointerInput(fid, r.first) {
+                                    detectDragGestures(
+                                        onDragStart = { drag.start(items, r.first) },
+                                        onDragEnd = {
+                                            drag.finish()?.let { (from, to) -> a.moveInOpenFolder(from, to) }
+                                        },
+                                        onDragCancel = { drag.finish()?.let { (from, to) -> a.moveInOpenFolder(from, to) } },
+                                        onDrag = { change, amount ->
+                                            change.consume()
+                                            drag.onDrag(amount.y, listState, "row-$fid-")
+                                            // 拖到邊緣自動捲動
+                                            val info = listState.layoutInfo
+                                            val me = info.visibleItemsInfo.firstOrNull { it.key == "row-$fid-${r.first}" }
+                                            if (me != null) {
+                                                val top = me.offset + drag.offset
+                                                val bottom = top + me.size
+                                                val edge = 80f
+                                                val delta = when {
+                                                    top < info.viewportStartOffset + edge -> -24f
+                                                    bottom > info.viewportEndOffset - edge -> 24f
+                                                    else -> 0f
+                                                }
+                                                if (delta != 0f) scope.launch {
+                                                    val used = listState.scrollBy(delta)
+                                                    drag.offset += used
+                                                }
+                                            }
+                                        },
+                                    )
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(painterResource(R.drawable.ic_drag), "按住拖動排序", tint = if (dragging) Pink else Muted)
+                        }
                     }
                 },
             )
+            }
         }
     }
+    }
+}
+
+/** 清單拖曳排序的狀態（自己實作，不用額外套件）。 */
+private class DragState {
+    var rows by mutableStateOf<List<Pair<Int, MediaItem>>?>(null)
+    var draggingId by mutableStateOf<Int?>(null)
+    var offset by mutableFloatStateOf(0f)
+
+    fun start(items: List<MediaItem>, id: Int) {
+        rows = items.mapIndexed { i, m -> i to m }
+        draggingId = id
+        offset = 0f
+    }
+
+    fun reset() {
+        rows = null; draggingId = null; offset = 0f
+    }
+
+    /** 手指移動：越過相鄰歌曲的中線就交換位置。 */
+    fun onDrag(dy: Float, listState: LazyListState, keyPrefix: String) {
+        val list = rows ?: return
+        val id = draggingId ?: return
+        offset += dy
+        val visible = listState.layoutInfo.visibleItemsInfo
+        val me = visible.firstOrNull { it.key == "$keyPrefix$id" } ?: return
+        val center = me.offset + offset + me.size / 2f
+        val target = visible.firstOrNull { info ->
+            val k = info.key as? String ?: return@firstOrNull false
+            k.startsWith(keyPrefix) && k != "$keyPrefix$id" && center > info.offset && center < info.offset + info.size
+        } ?: return
+        val targetId = (target.key as String).removePrefix(keyPrefix).toIntOrNull() ?: return
+        val from = list.indexOfFirst { it.first == id }
+        val to = list.indexOfFirst { it.first == targetId }
+        if (from < 0 || to < 0) return
+        val newList = list.toMutableList()
+        newList.add(to, newList.removeAt(from))
+        rows = newList
+        // 位置交換後，補償偏移讓歌曲維持在手指下
+        offset -= if (to > from) target.size.toFloat() else -target.size.toFloat()
+    }
+
+    /** 放開：回傳 (原位置, 新位置)；沒動則回傳 null。 */
+    fun finish(): Pair<Int, Int>? {
+        val list = rows
+        val id = draggingId
+        reset()
+        if (list == null || id == null) return null
+        val to = list.indexOfFirst { it.first == id }
+        return if (to < 0 || to == id) null else id to to
     }
 }
 

@@ -783,6 +783,23 @@ class MainActivity : ComponentActivity() {
         sendSelectedTo(f.id, move)
     }
 
+    /** 拖曳排序：把第 from 首移到第 to 首的位置。 */
+    fun moveInOpenFolder(from: Int, to: Int) {
+        if (from == to) return
+        val c = player.controller
+        if (openFolderId == playingFolderId && c != null) {
+            if (from < c.mediaItemCount && to < c.mediaItemCount) c.moveMediaItem(from, to)
+        } else {
+            updateFolder(openFolderId) { f ->
+                val l = f.items.toMutableList()
+                if (from !in l.indices || to !in l.indices) return@updateFolder f
+                l.add(to, l.removeAt(from))
+                f.copy(items = l)
+            }
+        }
+        selection = emptySet()
+    }
+
     fun removeFromOpenFolder(i: Int) {
         if (openFolderId == playingFolderId) remove(i)
         else updateFolder(openFolderId) { f -> f.copy(items = f.items.filterIndexed { j, _ -> j != i }) }
