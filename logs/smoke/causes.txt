@@ -1,0 +1,22 @@
+12-16 09:32:33.593  5090  5220 I SemanticLocation: Caused by: android.system.ErrnoException: open failed: ENOENT (No such file or directory)
+12-16 09:32:33.710  5090  5220 I SemanticLocation: Caused by: android.system.ErrnoException: open failed: ENOENT (No such file or directory)
+12-16 09:32:34.625  5090  5129 W GLSUser : Caused by: avvw: Parse Proto Exception.
+12-16 09:32:34.625  5090  5129 W GLSUser : Caused by: dzfz: Protocol message contained an invalid tag (zero).
+12-16 09:32:34.655  1706  2644 W YouTubeMusic: Caused by: zvm: Precondition check failed.
+12-16 09:32:34.655  1706  2644 W YouTubeMusic: Caused by: efc
+12-16 09:32:44.741  5207  5264 W PeoplePU: Caused by: android.os.RemoteException: Remote stack trace:
+12-16 09:32:46.668  1638  2270 E AmbientMusicServiceMana: Caused by: java.lang.reflect.InvocationTargetException
+12-16 09:32:46.668  1638  2270 E AmbientMusicServiceMana: Caused by: java.lang.IllegalStateException: No underlying SoundTriggerModule available
+12-16 09:32:49.898  1714  1714 E A       : Caused by: com.google.android.apps.gsa.shared.speech.a.o: errorCode: 65586, engine: 2
+12-16 09:32:49.898  1714  1714 E A       : Caused by: com.google.android.apps.gsa.shared.speech.a.k: errorCode: 401, engine: 2
+12-16 09:32:54.119  1706  2644 W YouTubeMusic: Caused by: zvm: Precondition check failed.
+12-16 09:32:54.119  1706  2644 W YouTubeMusic: Caused by: efc
+12-16 09:32:54.171  1706  2644 W YouTubeMusic: Caused by: zvm: Precondition check failed.
+12-16 09:32:54.171  1706  2644 W YouTubeMusic: Caused by: efc
+12-16 09:32:55.744  1706  2644 W YouTubeMusic: Caused by: zvm: Precondition check failed.
+12-16 09:32:55.744  1706  2644 W YouTubeMusic: Caused by: efc
+12-16 09:33:00.302  1714  1714 W A       : Caused by: DiscoverPrecheckException(precheckFailureReason=com.google.android.apps.search.googleapp.discover.w.a.c@9ce888a)
+12-16 09:33:50.463  1714  1714 E A       : Caused by: com.google.android.apps.gsa.shared.speech.a.o: errorCode: 65586, engine: 2
+12-16 09:33:50.463  1714  1714 E A       : Caused by: com.google.android.apps.gsa.shared.speech.a.k: errorCode: 401, engine: 2
+12-16 09:34:26.004  5090  5175 W GLSUser : Caused by: avvw: Parse Proto Exception.
+12-16 09:34:26.004  5090  5175 W GLSUser : Caused by: dzfz: Protocol message contained an invalid tag (zero).
