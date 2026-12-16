@@ -557,7 +557,7 @@ fun QueueScreen(a: MainActivity, pad: PaddingValues) {
                                 .size(44.dp)
                                 .pointerInput(fid, r.first) {
                                     detectDragGestures(
-                                        onDragStart = { android.util.Log.d("PPDrag", "start ${r.first}"); drag.start(items, r.first) },
+                                        onDragStart = { drag.start(items, r.first) },
                                         onDragEnd = {
                                             drag.finish()?.let { (from, to) -> a.moveInOpenFolder(from, to) }
                                         },
@@ -571,11 +571,10 @@ fun QueueScreen(a: MainActivity, pad: PaddingValues) {
                                             if (me != null) {
                                                 val top = me.offset + drag.offset
                                                 val bottom = top + me.size
-                                                val viewport = (info.viewportEndOffset - info.viewportStartOffset).toFloat()
-                                                val edge = minOf(40.dp.toPx(), viewport / 8f)
+                                                // 只有歌曲真的被拖到清單上下邊緣時才捲動
                                                 val delta = when {
-                                                    top < info.viewportStartOffset + edge -> -24f
-                                                    bottom > info.viewportEndOffset - edge -> 24f
+                                                    amount.y < 0 && top < info.viewportStartOffset -> -12.dp.toPx()
+                                                    amount.y > 0 && bottom > info.viewportEndOffset -> 12.dp.toPx()
                                                     else -> 0f
                                                 }
                                                 if (delta != 0f) scope.launch {
@@ -622,7 +621,6 @@ private class DragState {
         offset += dy
         val visible = listState.layoutInfo.visibleItemsInfo
         val me = visible.firstOrNull { it.key == "$keyPrefix$id" }
-        android.util.Log.d("PPDrag", "drag id=$id dy=$dy offset=$offset me=${me?.offset}/${me?.size} keys=${visible.map { it.key }}")
         if (me == null) return
         val center = me.offset + offset + me.size / 2f
         val target = visible.firstOrNull { info ->
@@ -644,7 +642,6 @@ private class DragState {
     fun finish(): Pair<Int, Int>? {
         val list = rows
         val id = draggingId
-        android.util.Log.d("PPDrag", "finish id=$id order=${list?.map { it.first }}")
         reset()
         if (list == null || id == null) return null
         val to = list.indexOfFirst { it.first == id }
