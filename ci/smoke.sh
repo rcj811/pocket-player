@@ -113,7 +113,10 @@ tap_text "加到…"; sleep 2; shot 13c-picker
 tap_text "跑步" last; sleep 2
 tap_text "跑步" first; sleep 2; shot 13d-target-folder; alive
 note "14 拖曳排序：把第一首往下拖"
-tap_text "按住拖動排序" first
+adb shell input swipe 160 440 160 120 500; sleep 1
+adb shell input swipe 160 440 160 120 500; sleep 1
+adb shell input swipe 160 440 160 120 500; sleep 2; shot 14a-before
+adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb exec-out cat /sdcard/ui.xml > /tmp/ui.xml
 XY=$(python3 - <<'PY'
 import re
 xml=open('/tmp/ui.xml',encoding='utf-8',errors='ignore').read()
@@ -125,7 +128,7 @@ for m in re.finditer(r'<node [^>]*>',xml):
 PY
 )
 note "把手位置 $XY"
-if [ -n "$XY" ]; then set -- $XY; adb shell input swipe $1 $2 $1 $(( $2 + 180 )) 1500; fi
+if [ -n "$XY" ]; then set -- $XY; adb shell input swipe $1 $2 $1 $(( $2 + 150 )) 1500; fi
 sleep 2; shot 14-reordered; alive
 adb shell run-as $PKG cat files/folders.json > $OUT/folders.json 2>/dev/null || true
 
