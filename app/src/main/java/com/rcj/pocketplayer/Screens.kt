@@ -557,7 +557,7 @@ fun QueueScreen(a: MainActivity, pad: PaddingValues) {
                                 .size(44.dp)
                                 .pointerInput(fid, r.first) {
                                     detectDragGestures(
-                                        onDragStart = { drag.start(items, r.first) },
+                                        onDragStart = { android.util.Log.d("PPDrag", "start ${r.first}"); drag.start(items, r.first) },
                                         onDragEnd = {
                                             drag.finish()?.let { (from, to) -> a.moveInOpenFolder(from, to) }
                                         },
@@ -621,7 +621,9 @@ private class DragState {
         val id = draggingId ?: return
         offset += dy
         val visible = listState.layoutInfo.visibleItemsInfo
-        val me = visible.firstOrNull { it.key == "$keyPrefix$id" } ?: return
+        val me = visible.firstOrNull { it.key == "$keyPrefix$id" }
+        android.util.Log.d("PPDrag", "drag id=$id dy=$dy offset=$offset me=${me?.offset}/${me?.size} keys=${visible.map { it.key }}")
+        if (me == null) return
         val center = me.offset + offset + me.size / 2f
         val target = visible.firstOrNull { info ->
             val k = info.key as? String ?: return@firstOrNull false
@@ -642,6 +644,7 @@ private class DragState {
     fun finish(): Pair<Int, Int>? {
         val list = rows
         val id = draggingId
+        android.util.Log.d("PPDrag", "finish id=$id order=${list?.map { it.first }}")
         reset()
         if (list == null || id == null) return null
         val to = list.indexOfFirst { it.first == id }

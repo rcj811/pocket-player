@@ -132,6 +132,7 @@ PY
 note "把手位置 $XY"
 if [ -n "$XY" ]; then set -- $XY; adb shell input swipe $1 $2 $1 $(( $2 + 95 )) 1500; fi
 sleep 2; shot 14-reordered; alive
+adb logcat -d -s PPDrag | head -40 >> $OUT/steps.txt
 adb shell run-as $PKG cat files/folders.json > $OUT/folders.json 2>/dev/null || true
 
 adb logcat -d > $OUT/logcat.txt
