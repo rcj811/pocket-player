@@ -120,15 +120,17 @@ adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb exec-out cat /sdc
 XY=$(python3 - <<'PY'
 import re
 xml=open('/tmp/ui.xml',encoding='utf-8',errors='ignore').read()
+hs=[]
 for m in re.finditer(r'<node [^>]*>',xml):
     n=m.group(0)
     if 'content-desc="按住拖動排序"' in n:
         b=re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"',n); x1,y1,x2,y2=map(int,b.groups())
-        print((x1+x2)//2,(y1+y2)//2); break
+        hs.append(((x1+x2)//2,(y1+y2)//2))
+if len(hs)>=2: print(*hs[-2])
 PY
 )
 note "把手位置 $XY"
-if [ -n "$XY" ]; then set -- $XY; adb shell input swipe $1 $2 $1 $(( $2 + 150 )) 1500; fi
+if [ -n "$XY" ]; then set -- $XY; adb shell input swipe $1 $2 $1 $(( $2 + 95 )) 1500; fi
 sleep 2; shot 14-reordered; alive
 adb shell run-as $PKG cat files/folders.json > $OUT/folders.json 2>/dev/null || true
 

@@ -571,7 +571,8 @@ fun QueueScreen(a: MainActivity, pad: PaddingValues) {
                                             if (me != null) {
                                                 val top = me.offset + drag.offset
                                                 val bottom = top + me.size
-                                                val edge = 80f
+                                                val viewport = (info.viewportEndOffset - info.viewportStartOffset).toFloat()
+                                                val edge = minOf(40.dp.toPx(), viewport / 8f)
                                                 val delta = when {
                                                     top < info.viewportStartOffset + edge -> -24f
                                                     bottom > info.viewportEndOffset - edge -> 24f
